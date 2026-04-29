@@ -17,22 +17,35 @@ describe('VectorIndex Interface', () => {
 });
 
 describe('BinningVectorIndex', () => {
+  // Deterministic embeddings: orthogonal vectors so self-similarity = 1.0, cross-similarity = 0
+  const embA = [0.9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...Array(112).fill(0)];
+  const embB = [0, 0.9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...Array(112).fill(0)];
+  const embC = [0, 0, 0.9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...Array(112).fill(0)];
+  // Fill remaining dims with 0
+
+  function makeDetEmbedding(idx: number): number[] {
+    const emb = new Array(128).fill(0);
+    emb[idx] = 0.9;
+    return emb;
+  }
+
   it('should build index and search for top-K', () => {
     const index = new BinningVectorIndex(128, 64);
     const nodes = [
-      { id: 'a', embedding: randomEmbedding(128) },
-      { id: 'b', embedding: randomEmbedding(128) },
-      { id: 'c', embedding: randomEmbedding(128) },
+      { id: 'a', embedding: makeDetEmbedding(0) },
+      { id: 'b', embedding: makeDetEmbedding(1) },
+      { id: 'c', embedding: makeDetEmbedding(2) },
     ];
     index.build(nodes);
     const results = index.search(nodes[0].embedding, 2);
     expect(results.length).toBeGreaterThan(0);
-    expect(results[0].id).toBe('a'); // self should be highest
+    // 'a' must be first since cosine(a,a)=1.0, and 'a' is in the same bin as itself
+    expect(results[0].id).toBe('a');
   });
 
   it('should insert and search new node', () => {
     const index = new BinningVectorIndex(128, 64);
-    const emb = randomEmbedding(128);
+    const emb = makeDetEmbedding(10);
     index.insert('x', emb);
     const results = index.search(emb, 1);
     expect(results[0].id).toBe('x');

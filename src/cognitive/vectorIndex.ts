@@ -1,4 +1,4 @@
-import { cosineSimilarity } from '../core/utils';
+import { cosineSimilarity, topK } from '../core/utils';
 
 export interface VectorIndex {
   build(nodes: Array<{ id: string; embedding: number[] }>): void;
@@ -11,10 +11,6 @@ export interface VectorIndex {
 interface VectorEntry {
   id: string;
   embedding: number[];
-}
-
-function topK<T>(arr: T[], keyFunc: (x: T) => number, k: number): T[] {
-  return arr.sort((a, b) => keyFunc(b) - keyFunc(a)).slice(0, k);
 }
 
 export class BinningVectorIndex implements VectorIndex {
@@ -85,10 +81,7 @@ export class BinningVectorIndex implements VectorIndex {
     const binKey = this.getBinKey(entry.embedding);
     const binEntries = this.bins.get(binKey);
     if (binEntries) {
-      const idx = binEntries.indexOf(id);
-      if (idx !== -1) {
-        binEntries.splice(idx, 1);
-      }
+      this.bins.set(binKey, binEntries.filter(eid => eid !== id));
     }
     this.entries.delete(id);
   }
@@ -123,15 +116,11 @@ export class BinningVectorIndex implements VectorIndex {
 
     // If not enough candidates, fall back to global brute-force
     if (scored.length < topKCount) {
-      const allIds = Array.from(this.entries.keys());
-      for (let i = 0; i < allIds.length; i++) {
-        const id = allIds[i];
-        if (candidateIds.indexOf(id) === -1) {
-          const entry = this.entries.get(id);
-          if (entry) {
-            const score = cosineSimilarity(query, entry.embedding);
-            scored.push({ id, score });
-          }
+      const candidateSet = new Set(candidateIds);
+      for (const [id, entry] of Array.from(this.entries.entries())) {
+        if (!candidateSet.has(id)) {
+          const score = cosineSimilarity(query, entry.embedding);
+          scored.push({ id, score });
         }
       }
     }
