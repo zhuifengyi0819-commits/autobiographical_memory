@@ -86,6 +86,7 @@ export function spreadingActivation(
     const node = nodeMap.get(id);
     if (node) {
       node.activation = actMap.get(id) ?? 0;
+      node.activationCount = (node.activationCount ?? 0) + 1;
       topNodes.push(node);
     }
   }

@@ -21,6 +21,7 @@ export interface EpNodeData {
   embedding: number[];
   groundingTags: string[];
   activation: number;
+  activationCount?: number;   // cumulative activation count for dual-factor forgetting
   codeLanguage?: string;   // programming language (e.g., 'typescript', 'python')
   codeBlock?: string;       // original code content
   sourceFile?: string;      // file path if ingested from a file
