@@ -4,6 +4,7 @@ import { ILlmAdapter } from '../adapters/llmAdapter';
 import { spreadingActivation } from '../cognitive/spreadingActivation';
 import { MetaRuleEngine } from '../cognitive/metaRuleEngine';
 import { applyForgetting } from '../cognitive/forgetting';
+import { ConversationWindow } from '../llm/conversation';
 import { cosineSimilarity, clamp, uuid, randomEmbedding } from './utils';
 
 export interface IStorage {
@@ -18,6 +19,7 @@ export class MemoryEngine {
   llm: ILlmAdapter;
   private storage: IStorage | null = null;
   metaRuleEngine?: MetaRuleEngine;
+  conversationWindows: Map<string, ConversationWindow> = new Map();
 
   constructor(graph: MemoryGraph, llm: ILlmAdapter, storage?: IStorage) {
     this.graph = graph;
@@ -25,6 +27,15 @@ export class MemoryEngine {
     this.storage = null;
     this.metaConfig = { causalBoost: 1.2, emotionBoost: 1.5 };
     this.activationLog = [];
+  }
+
+  private getConversationWindow(ownerId: string): ConversationWindow {
+    let cw = this.conversationWindows.get(ownerId);
+    if (!cw) {
+      cw = new ConversationWindow(30);
+      this.conversationWindows.set(ownerId, cw);
+    }
+    return cw;
   }
 
   setStorage(storage: IStorage): void {
@@ -53,35 +64,45 @@ export class MemoryEngine {
     this.activationLog = logs;
 
     const context = await this.llm.assembleContext(activatedNodes);
-    const aiResponse = `收到，关于"${userInput}"我会处理。`;
+    const cw = this.getConversationWindow(ownerId);
+    const ragPrompt = cw.buildRagPrompt(ownerId, userInput, context);
+    const aiResponse = await this.llm.generateResponse(ragPrompt, ownerId);
 
-    const newNode = await this.llm.createEpisodicNode(userInput, aiResponse, activatedNodes);
-    if (newNode) {
-      const existing = this.graph.getAllNodes(ownerId).find(
-        n => cosineSimilarity(n.embedding, newNode.embedding) > 0.9
-      );
-      if (!existing) {
-        newNode.ownerId = ownerId;
-        this.graph.addNode(newNode);
-        const edgeData = await this.llm.createAssociativeEdges(newNode, activatedNodes);
-        for (const e of edgeData) {
-          this.graph.addEdge({
-            id: uuid(),
-            source: e.source,
-            target: e.target,
-            relation: e.relation,
-            weight: e.weight,
-            weightHistory: [e.weight],
-            causalBeta: e.causal ? [1, 1] : null,
-            embedding: e.embedding,
-            noiseScale: 0.2,
-            dormancy: false,
-            createdTime: new Date(),
-            lastActivated: new Date(),
-            ownerId: ownerId,
-          });
+    // Record the turn in conversation history
+    cw.add(ownerId, 'user', userInput);
+    cw.add(ownerId, 'assistant', aiResponse);
+
+    // Only create memory node when the interaction has sufficient novelty
+    const shouldRemember = await this.llm.shouldCreateMemory(userInput, aiResponse, activatedNodes);
+    if (shouldRemember) {
+      const newNode = await this.llm.createEpisodicNode(userInput, aiResponse, activatedNodes);
+      if (newNode) {
+        const existing = this.graph.getAllNodes(ownerId).find(
+          n => cosineSimilarity(n.embedding, newNode.embedding) > 0.9
+        );
+        if (!existing) {
+          newNode.ownerId = ownerId;
+          this.graph.addNode(newNode);
+          const edgeData = await this.llm.createAssociativeEdges(newNode, activatedNodes);
+          for (const e of edgeData) {
+            this.graph.addEdge({
+              id: uuid(),
+              source: e.source,
+              target: e.target,
+              relation: e.relation,
+              weight: e.weight,
+              weightHistory: [e.weight],
+              causalBeta: e.causal ? [1, 1] : null,
+              embedding: e.embedding,
+              noiseScale: 0.2,
+              dormancy: false,
+              createdTime: new Date(),
+              lastActivated: new Date(),
+              ownerId: ownerId,
+            });
+          }
+          console.log(`[新记忆] 创建节点 ${newNode.id}: ${newNode.narrative}`);
         }
-        console.log(`[新记忆] 创建节点 ${newNode.id}: ${newNode.narrative}`);
       }
     }
 
