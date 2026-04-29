@@ -1,0 +1,39 @@
+{
+  "name": "autobiographical-memory",
+  "version": "1.0.0",
+  "description": "自传神经记忆系统 - 激活扩散 + 赫布巩固 + 梦境抽象",
+  "main": "bin/cli.ts",
+  "scripts": {
+    "start": "npm run dev",
+    "dev": "npx ts-node bin/cli.ts",
+    "server": "npx ts-node bin/server.ts",
+    "test": "npx vitest run",
+    "build": "npx tsc",
+    "typecheck": "npx tsc --noEmit"
+  },
+  "keywords": [
+    "memory",
+    "neural",
+    "associative",
+    "hebbian",
+    "dream"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/express": "^5.0.6",
+    "@types/node": "^20.10.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.3.0",
+    "vitest": "^4.1.5"
+  },
+  "dependencies": {
+    "@types/node-cron": "^3.0.11",
+    "better-sqlite3": "^12.9.0",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "node-cron": "^4.2.1",
+    "openai": "^6.35.0"
+  }
+}

@@ -1,0 +1,21 @@
+version: "1"
+name: autobiographical-memory-v2-enhancement
+display_name: "autobiographical_memory V2 Enhancement"
+status: "draft"
+
+proposal: proposal.md
+design: design.md
+tasks: tasks.md
+
+specs:
+  - specs/PROBLEM1-vector-index.md
+  - specs/PROBLEM2-activation-fix.md
+  - specs/PROBLEM3-rag-conversation.md
+  - specs/PROBLEM4-enhanced-forgetting.md
+  - specs/PROBLEM5-testing-llmadapter.md
+  - specs/PROBLEM6-testing-coverage.md
+
+owners:
+  - hermes-agent
+
+created: "2026-04-29"

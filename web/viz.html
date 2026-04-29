@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>记忆图谱</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, sans-serif; background: #1a1a2e; color: #eee; overflow: hidden; }
+  #graph { width: 100vw; height: 100vh; }
+  .node-label { font-size: 10px; fill: #fff; pointer-events: none; }
+  #sidebar {
+    position: fixed; right: 0; top: 0; width: 320px; height: 100vh;
+    background: #16213e; padding: 16px; overflow-y: auto;
+    border-left: 1px solid #0f3460; display: none;
+  }
+  #sidebar.show { display: block; }
+  #sidebar h3 { color: #e94560; margin-bottom: 12px; font-size: 14px; }
+  #sidebar .field { margin: 8px 0; font-size: 12px; line-height: 1.5; }
+  #sidebar .field span { color: #e94560; }
+  #loading {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    color: #e94560; font-size: 18px;
+  }
+  #controls {
+    position: fixed; bottom: 20px; left: 20px;
+    background: #16213e; padding: 12px; border-radius: 8px;
+    border: 1px solid #0f3460; font-size: 12px;
+  }
+  #controls button {
+    background: #e94560; color: #fff; border: none; padding: 6px 12px;
+    border-radius: 4px; cursor: pointer; margin: 2px;
+  }
+  #controls button:hover { background: #c81e4a; }
+</style>
+</head>
+<body>
+<div id="graph"></div>
+<div id="loading">加载中...</div>
+<div id="sidebar">
+  <h3 id="node-title">节点详情</h3>
+  <div class="field">ID: <span id="node-id"></span></div>
+  <div class="field">类型: <span id="node-type"></span></div>
+  <div class="field">叙事: <span id="node-narrative"></span></div>
+  <div class="field">稳定度: <span id="node-stability"></span></div>
+  <div class="field">情感: <span id="node-emotion"></span></div>
+  <div class="field">激活: <span id="node-activation"></span></div>
+  <div class="field">年龄: <span id="node-age"></span></div>
+  <div class="field">出边: <span id="node-outedges"></span></div>
+  <div class="field">入边: <span id="node-inedges"></span></div>
+</div>
+<div id="controls">
+  <button onclick="refreshGraph()">刷新</button>
+  <button onclick="resetZoom()">重置视角</button>
+  <button onclick="toggleLabels()">切换标签</button>
+  <span style="margin-left:8px;color:#888">节点: <span id="node-count">0</span></span>
+</div>
+<script>
+const API = 'http://localhost:3000';
+let nodes = [], edges = [], svg, simulation, g;
+let showLabels = true;
+
+const colorMap = {
+  ground: '#e74c3c', self_belief: '#3498db',
+  event: '#2ecc71', insight: '#9b59b6',
+  emotion: '#f39c12', goal: '#1abc9c',
+  code: '#95a5a6', archived: '#7f8c8d'
+};
+
+async function loadData() {
+  try {
+    const [nodesRes, edgesRes] = await Promise.all([
+      fetch(API + '/memory/nodes'),
+      fetch(API + '/memory/edges')
+    ]);
+    const nd = await nodesRes.json();
+    const ed = await edgesRes.json();
+    nodes = nd.nodes || [];
+    edges = ed.edges || [];
+    document.getElementById('node-count').textContent = nodes.length;
+    document.getElementById('loading').style.display = 'none';
+    renderGraph();
+  } catch (e) {
+    document.getElementById('loading').textContent = '无法连接到服务器 (port 3000)';
+  }
+}
+
+function getAge(ts) {
+  const days = Math.floor((Date.now() - new Date(ts).getTime()) / 86400000);
+  return days === 0 ? '今天' : days + '天前';
+}
+
+function renderGraph() {
+  const container = document.getElementById('graph');
+  d3.select(container).selectAll('*').remove();
+  const width = container.clientWidth, height = container.clientHeight;
+  svg = d3.select(container).append('svg').attr('width', width).attr('height', height);
+  const zoom = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => g.attr('transform', e.transform));
+  svg.call(zoom);
+  g = svg.append('g');
+
+  simulation = d3.forceSimulation(nodes)
+    .force('link', d3.forceLink(edges).id(d => d.id).distance(80))
+    .force('charge', d3.forceManyBody().strength(-200))
+    .force('center', d3.forceCenter(width / 2, height / 2))
+    .force('collision', d3.forceCollide().radius(30));
+
+  const link = g.append('g').selectAll('line').data(edges)
+    .enter().append('line')
+    .attr('stroke', '#555').attr('stroke-width', d => d.weight * 2)
+    .attr('opacity', 0.6);
+
+  const node = g.append('g').selectAll('circle').data(nodes)
+    .enter().append('circle')
+    .attr('r', d => d.stability === 'core' ? 12 : 8)
+    .attr('fill', d => colorMap[d.type] || '#95a5a6')
+    .attr('stroke', '#fff').attr('stroke-width', 1.5)
+    .call(drag(simulation))
+    .on('click', (_, d) => showNodeDetail(d));
+
+  const label = g.append('g').selectAll('text').data(nodes)
+    .enter().append('text').text(d => d.narrative.slice(0, 15))
+    .attr('class', 'node-label').attr('dy', -12).attr('text-anchor', 'middle')
+    .style('display', showLabels ? 'block' : 'none');
+
+  simulation.on('tick', () => {
+    link
+      .attr('x1', d => d.source.x).attr('y1', d => d.source.y)
+      .attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+    node.attr('cx', d => d.x).attr('cy', d => d.y);
+    label.attr('x', d => d.x).attr('y', d => d.y);
+  });
+
+  window._nodeGroup = node;
+  window._labelGroup = label;
+}
+
+function showNodeDetail(d) {
+  const sidebar = document.getElementById('sidebar');
+  document.getElementById('node-id').textContent = d.id;
+  document.getElementById('node-type').textContent = d.type;
+  document.getElementById('node-narrative').textContent = d.narrative;
+  document.getElementById('node-stability').textContent = d.stability;
+  document.getElementById('node-emotion').textContent = d.emotionalTone;
+  document.getElementById('node-activation').textContent = d.activation?.toFixed(3) ?? '0';
+  document.getElementById('node-age').textContent = getAge(d.timestamp);
+  const outE = edges.filter(e => e.source === d.id || e.source.id === d.id);
+  const inE = edges.filter(e => e.target === d.id || e.target.id === d.id);
+  document.getElementById('node-outedges').textContent = outE.length;
+  document.getElementById('node-inedges').textContent = inE.length;
+  sidebar.classList.add('show');
+}
+
+function drag(sim) {
+  return d3.drag().on('start', e => { if (!e.active) sim.alphaTarget(0.3).restart(); e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; })
+    .on('drag', e => { e.subject.fx = e.x; e.subject.fy = e.y; })
+    .on('end', e => { if (!e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; });
+}
+
+window.refreshGraph = loadData;
+window.resetZoom = () => svg.transition().duration(500).call(d3.zoom().transform, d3.zoomIdentity);
+window.toggleLabels = () => {
+  showLabels = !showLabels;
+  if (window._labelGroup) window._labelGroup.style('display', showLabels ? 'block' : 'none');
+};
+
+loadData();
+</script>
+</body>
+</html>
