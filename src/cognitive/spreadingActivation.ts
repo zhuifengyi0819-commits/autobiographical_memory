@@ -13,11 +13,11 @@ export function spreadingActivation(
   metaConfig: MetaConfig,
   activationLog: ActivationLogEntry[],
 ): SpreadingActivationResult {
-  const activatedNodes: EpNodeData[] = [];
   const logs: ActivationLogEntry[] = [...activationLog];
   const actMap = new Map<string, number>();
+  const nodeMap = new Map<string, EpNodeData>(allNodes.map(n => [n.id, n]));
 
-  // 0-hop: 直接相似度
+  // 0-hop: direct similarity
   for (const node of allNodes) {
     if (node.stability === 'core' || node.type === 'insight') continue;
     let maxSim = 0;
@@ -38,19 +38,18 @@ export function spreadingActivation(
     }
   }
 
-  // 1-hop 扩散
+  // 1-hop diffusion
   for (const [nodeId, act] of actMap) {
     const edges = getOutEdges(nodeId);
     for (const edge of edges) {
       if (edge.dormancy) continue;
-      const targetNode = allNodes.find(n => n.id === edge.target);
-      if (!targetNode) continue;
+      if (!nodeMap.has(edge.target)) continue;
       const newAct = act * edge.weight * (edge.causalBeta ? metaConfig.causalBoost : 1.0);
       actMap.set(edge.target, (actMap.get(edge.target) ?? 0) + newAct);
     }
   }
 
-  // 2-hop 扩散
+  // 2-hop diffusion
   for (const [nodeId, act] of actMap) {
     const edges = getOutEdges(nodeId);
     for (const edge of edges) {
@@ -64,7 +63,7 @@ export function spreadingActivation(
     }
   }
 
-  // 横向抑制：选 Top-10，再选 Top-8（排除已选节点的直接邻居）
+  // Lateral inhibition: pick Top-10, then inhibit direct neighbors of selected nodes
   const sorted = [...actMap.entries()].sort((a, b) => b[1] - a[1]);
   const top10 = sorted.slice(0, 10).map(([id]) => id);
 
@@ -73,20 +72,24 @@ export function spreadingActivation(
     inhibited.add(id);
     const edges = getOutEdges(id);
     for (const e of edges) {
-      if (actMap.get(e.target)! < actMap.get(id)! * 0.3) {
+      const targetAct = actMap.get(e.target) ?? 0;
+      const sourceAct = actMap.get(id) ?? 0;
+      if (targetAct < sourceAct * 0.3) {
         inhibited.add(e.target);
       }
     }
   }
 
   const top8 = [...inhibited].slice(0, 8);
-  const topNodes = top8
-    .map(id => allNodes.find(n => n.id === id))
-    .filter((n): n is EpNodeData => n !== undefined);
-
-  for (const n of topNodes) n.activation = actMap.get(n.id) ?? 0;
-  activatedNodes.push(...topNodes);
+  const topNodes: EpNodeData[] = [];
+  for (const id of top8) {
+    const node = nodeMap.get(id);
+    if (node) {
+      node.activation = actMap.get(id) ?? 0;
+      topNodes.push(node);
+    }
+  }
 
   logs.push({ timestamp: new Date(), activatedNodeIds: top8 });
-  return { activatedNodes, logs };
+  return { activatedNodes: topNodes, logs };
 }
