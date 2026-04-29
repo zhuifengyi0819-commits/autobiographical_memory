@@ -5,6 +5,12 @@ import { createEpisodicNode } from '../llm/episodicNode';
 import { createAssociativeEdges } from '../llm/associativeEdges';
 import { assembleContext } from '../llm/contextAssembler';
 import { generateDreamInsight } from '../llm/dreamWeaver';
+import { FormattedPrompt } from '../llm/conversation';
+import {
+  buildRagPromptString,
+  generateLLMResponse,
+  shouldCreateMemoryNode,
+} from '../llm/adapterImpl';
 
 export class SiliconFlowAdapter implements ILlmAdapter {
   async extractClues(userInput: string) {
@@ -32,5 +38,23 @@ export class SiliconFlowAdapter implements ILlmAdapter {
 
   async generateDreamInsight(recentNarratives: string[]): Promise<string> {
     return generateDreamInsight(recentNarratives);
+  }
+
+  async generateResponse(prompt: FormattedPrompt, _userId: string): Promise<string> {
+    const promptStr = buildRagPromptString({
+      system: prompt.system,
+      history: prompt.history,
+      context: prompt.context,
+      currentInput: prompt.currentInput,
+    });
+    return generateLLMResponse(promptStr);
+  }
+
+  async shouldCreateMemory(
+    userInput: string,
+    aiResponse: string,
+    activatedNodes: EpNodeData[],
+  ): Promise<boolean> {
+    return shouldCreateMemoryNode(userInput, aiResponse, activatedNodes);
   }
 }
