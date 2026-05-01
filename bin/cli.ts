@@ -1,4 +1,4 @@
-import { MemoryGraph, MemoryEngine, SiliconFlowAdapter, MemoryStore, EpNodeData, exportToDot, saveDotToFile, DocumentIngester } from '../src/index';
+import { MemoryGraph, MemoryEngine, SiliconFlowAdapter, MemoryStore, EpNodeData, exportToDot, saveDotToFile, DocumentIngester, getEmbeddings } from '../src/index';
 import { DreamScheduler } from '../src/scheduler/dreamScheduler';
 import { semanticSearch } from '../src/cognitive/semanticSearch';
 import * as readline from 'readline';
@@ -18,6 +18,10 @@ async function main() {
 
   if (graph.getAllNodes().length === 0) {
     console.log("冷启动，初始化地面节点...");
+    const [groundEmb, selfEmb] = await getEmbeddings([
+      '用户叫陈明，量化交易员。',
+      '我是助手，目标是深度理解陈明的交易系统需求。',
+    ]);
     const groundNode: EpNodeData = {
       id: 'ground-1',
       type: 'ground',
@@ -27,7 +31,7 @@ async function main() {
       selfRelevance: 1.0,
       stability: 'core',
       sensory: [],
-      embedding: Array(128).fill(0),
+      embedding: groundEmb,
       groundingTags: [],
       activation: 0,
       ownerId: 'default',
@@ -43,7 +47,7 @@ async function main() {
       selfRelevance: 1.0,
       stability: 'core',
       sensory: [],
-      embedding: Array(128).fill(0),
+      embedding: selfEmb,
       groundingTags: [],
       activation: 0,
       ownerId: 'default',

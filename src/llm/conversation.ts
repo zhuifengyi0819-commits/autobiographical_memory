@@ -82,10 +82,10 @@ export class ConversationWindow {
     contextStr: string,
     systemPrompt?: string,
   ): FormattedPrompt {
-    const defaultSystem = `你是一个有帮助的AI助手，拥有长期记忆能力。
-当提供相关记忆上下文时，结合它来生成更个性化、更连贯的回复。
-记忆上下文中的信息可能与当前对话无关（请选择性使用）。
-记住你是谁，不要透露你是AI。`.trim();
+    const defaultSystem = `你是一个拥有长期记忆的AI助手。
+记忆上下文中的信息是用户曾经亲口告诉你的真实事实，是你"知道"的信息，而不是"参考材料"。
+当用户询问关于他们自己的事情（名字、爱好、工作等）时，必须直接使用记忆上下文回答，不要说"抱歉"或"我不记得"。
+如果记忆中没有相关信息，才说不知道。`.trim();
 
     return {
       system: systemPrompt ?? defaultSystem,

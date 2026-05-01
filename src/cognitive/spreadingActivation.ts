@@ -19,7 +19,7 @@ export function spreadingActivation(
 
   // 0-hop: direct similarity
   for (const node of allNodes) {
-    if (node.stability === 'core' || node.type === 'insight') continue;
+    if (node.type === 'insight') continue;
     let maxSim = 0;
     for (const vec of clueVecs) {
       const sim = cosineSimilarity(node.embedding, vec);
@@ -63,12 +63,12 @@ export function spreadingActivation(
     }
   }
 
-  // Lateral inhibition: pick Top-10, then inhibit direct neighbors of selected nodes
+  // Lateral inhibition: pick Top-15, then inhibit direct neighbors of selected nodes
   const sorted = [...actMap.entries()].sort((a, b) => b[1] - a[1]);
-  const top10 = sorted.slice(0, 10).map(([id]) => id);
+  const top15 = sorted.slice(0, 15).map(([id]) => id);
 
   const inhibited = new Set<string>();
-  for (const id of top10) {
+  for (const id of top15) {
     inhibited.add(id);
     const edges = getOutEdges(id);
     for (const e of edges) {
@@ -80,9 +80,9 @@ export function spreadingActivation(
     }
   }
 
-  const top8 = [...inhibited].slice(0, 8);
+  const top10 = [...inhibited].slice(0, 10);
   const topNodes: EpNodeData[] = [];
-  for (const id of top8) {
+  for (const id of top10) {
     const node = nodeMap.get(id);
     if (node) {
       node.activation = actMap.get(id) ?? 0;
@@ -91,6 +91,6 @@ export function spreadingActivation(
     }
   }
 
-  logs.push({ timestamp: new Date(), activatedNodeIds: top8 });
+  logs.push({ timestamp: new Date(), activatedNodeIds: top10 });
   return { activatedNodes: topNodes, logs };
 }

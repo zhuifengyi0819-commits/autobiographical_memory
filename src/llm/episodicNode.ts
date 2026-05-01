@@ -1,6 +1,22 @@
 import { EpNodeData } from '../types/index';
 import { getLLMClient, CHAT_MODEL } from './client';
-import { uuid } from '../core/utils';
+import { uuid, randomEmbedding } from '../core/utils';
+
+function stripThinkBlocks(raw: string): string {
+  let result = raw;
+  const thinkStart = '<think>';
+  const thinkEnd = '</think>';
+  let start = result.indexOf(thinkStart);
+  let end = result.indexOf(thinkEnd);
+  while (start !== -1 && end !== -1 && start < end) {
+    result = result.substring(0, start) + result.substring(end + thinkEnd.length);
+    start = result.indexOf(thinkStart);
+    end = result.indexOf(thinkEnd);
+  }
+  result = result.replace(/<think>[^<]*?>?/gi, '');
+  result = result.replace(new RegExp('<\\/[^>]*>', 'gi'), '');
+  return result;
+}
 
 export async function createEpisodicNode(
   userInput: string,
@@ -34,9 +50,18 @@ ${activatedSummary || '（无）'}
     temperature: 0.7,
   });
 
-  let json: any = {};
+  const raw = completion.choices[0].message.content ?? '';
+  const cleaned = stripThinkBlocks(raw);
+
+  const jsonStart = cleaned.indexOf('{');
+  const jsonEnd = cleaned.lastIndexOf('}');
+  if (jsonStart === -1 || jsonEnd === -1 || jsonStart >= jsonEnd) {
+    return null;
+  }
+
+  let json: any;
   try {
-    json = JSON.parse(completion.choices[0].message.content ?? '{}');
+    json = JSON.parse(cleaned.substring(jsonStart, jsonEnd + 1));
   } catch { return null; }
   if (!json.create) return null;
 

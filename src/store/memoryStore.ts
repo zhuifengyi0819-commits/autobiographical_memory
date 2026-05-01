@@ -1,12 +1,12 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import { MemoryGraph } from '../core/memoryGraph';
 import { EpNodeData, AssoEdgeData } from '../types/index';
 
 export class MemoryStore {
-  private db: Database.Database;
+  private db: DatabaseSync;
 
   constructor(dbPath: string = ':memory:') {
-    this.db = new Database(dbPath);
+    this.db = new DatabaseSync(dbPath);
     this.init();
   }
 
@@ -22,7 +22,10 @@ export class MemoryStore {
         stability TEXT,
         sensory TEXT,
         embedding BLOB,
-        grounding_tags TEXT
+        grounding_tags TEXT,
+        activation REAL,
+        activation_count INTEGER,
+        owner_id TEXT
       );
 
       CREATE TABLE IF NOT EXISTS edges (
@@ -39,8 +42,7 @@ export class MemoryStore {
         dormancy INTEGER,
         created_time TEXT,
         last_activated TEXT,
-        FOREIGN KEY(source) REFERENCES nodes(id),
-        FOREIGN KEY(target) REFERENCES nodes(id)
+        owner_id TEXT
       );
 
       CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source);
@@ -49,46 +51,44 @@ export class MemoryStore {
   }
 
   saveGraph(graph: MemoryGraph): void {
+    // Synchronous SQLite — sequential inserts are fast enough for this use case
     const insertNode = this.db.prepare(`
       INSERT OR REPLACE INTO nodes (id, type, narrative, timestamp, emotional_tone,
-        self_relevance, stability, sensory, embedding, grounding_tags)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        self_relevance, stability, sensory, embedding, grounding_tags, activation, activation_count, owner_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertEdge = this.db.prepare(`
       INSERT OR REPLACE INTO edges (id, source, target, relation, weight, weight_history,
-        causal_alpha, causal_beta, embedding, noise_scale, dormancy, created_time, last_activated)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        causal_alpha, causal_beta, embedding, noise_scale, dormancy, created_time, last_activated, owner_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    const saveNodes = this.db.transaction((nodes: EpNodeData[]) => {
-      for (const node of nodes) {
-        insertNode.run(
-          node.id, node.type, node.narrative, node.timestamp.toISOString(),
-          node.emotionalTone, node.selfRelevance, node.stability,
-          JSON.stringify(node.sensory),
-          node.embedding ? Buffer.from(new Float32Array(node.embedding).buffer) : null,
-          JSON.stringify(node.groundingTags)
-        );
-      }
-    });
+    for (const node of graph.getAllNodes()) {
+      insertNode.run(
+        node.id, node.type, node.narrative, node.timestamp.toISOString(),
+        node.emotionalTone, node.selfRelevance, node.stability,
+        JSON.stringify(node.sensory),
+        node.embedding ? Buffer.from(new Float32Array(node.embedding).buffer) : null,
+        JSON.stringify(node.groundingTags),
+        node.activation ?? 0,
+        node.activationCount ?? 0,
+        node.ownerId ?? null
+      );
+    }
 
-    const saveEdges = this.db.transaction((edges: AssoEdgeData[]) => {
-      for (const edge of edges) {
-        insertEdge.run(
-          edge.id, edge.source, edge.target, edge.relation,
-          edge.weight, JSON.stringify(edge.weightHistory),
-          edge.causalBeta ? edge.causalBeta[0] : null,
-          edge.causalBeta ? edge.causalBeta[1] : null,
-          edge.embedding ? Buffer.from(new Float32Array(edge.embedding).buffer) : null,
-          edge.noiseScale, edge.dormancy ? 1 : 0,
-          edge.createdTime.toISOString(), edge.lastActivated.toISOString()
-        );
-      }
-    });
-
-    saveNodes(graph.getAllNodes());
-    saveEdges(graph.getAllEdges());
+    for (const edge of graph.getAllEdges()) {
+      insertEdge.run(
+        edge.id, edge.source, edge.target, edge.relation,
+        edge.weight, JSON.stringify(edge.weightHistory),
+        edge.causalBeta ? edge.causalBeta[0] : null,
+        edge.causalBeta ? edge.causalBeta[1] : null,
+        edge.embedding ? Buffer.from(new Float32Array(edge.embedding).buffer) : null,
+        edge.noiseScale, edge.dormancy ? 1 : 0,
+        edge.createdTime.toISOString(), edge.lastActivated.toISOString(),
+        edge.ownerId ?? null
+      );
+    }
   }
 
   loadGraph(graph: MemoryGraph): void {
@@ -105,7 +105,9 @@ export class MemoryStore {
         sensory: JSON.parse(row.sensory || '[]'),
         embedding: row.embedding ? Array.from(new Float32Array(row.embedding.buffer)) : [],
         groundingTags: JSON.parse(row.grounding_tags || '[]'),
-        activation: 0,
+        activation: row.activation ?? 0,
+        activationCount: row.activation_count ?? 0,
+        ownerId: row.owner_id ?? undefined,
       };
       graph.addNode(node);
     }
@@ -125,6 +127,7 @@ export class MemoryStore {
         dormancy: row.dormancy === 1,
         createdTime: new Date(row.created_time),
         lastActivated: new Date(row.last_activated),
+        ownerId: row.owner_id ?? undefined,
       };
       graph.addEdge(edge);
     }

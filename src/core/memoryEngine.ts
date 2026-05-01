@@ -6,6 +6,7 @@ import { MetaRuleEngine } from '../cognitive/metaRuleEngine';
 import { applyForgetting } from '../cognitive/forgetting';
 import { ConversationWindow } from '../llm/conversation';
 import { cosineSimilarity, clamp, uuid, randomEmbedding } from './utils';
+import { getEmbeddings } from '../llm/client';
 
 export interface IStorage {
   saveGraph(graph: MemoryGraph): void;
@@ -55,13 +56,22 @@ export class MemoryEngine {
     const clueVecs = clues.map(c => c.vec);
 
     const { activatedNodes, logs } = spreadingActivation(
-      this.graph.getAllNodes(ownerId),
+      this.graph.getAllNodes(),
       clueVecs,
       (id) => this.graph.getOutEdges(id),
       this.metaConfig,
       this.activationLog,
     );
     this.activationLog = logs;
+
+    // Write activation values back to nodes so forgetting can read them
+    for (const node of activatedNodes) {
+      const graphNode = this.graph.getNode(node.id);
+      if (graphNode) {
+        graphNode.activation = node.activation;
+        graphNode.activationCount = node.activationCount ?? graphNode.activationCount ?? 0;
+      }
+    }
 
     const context = await this.llm.assembleContext(activatedNodes);
     const cw = this.getConversationWindow(ownerId);
@@ -72,13 +82,33 @@ export class MemoryEngine {
     cw.add(ownerId, 'user', userInput);
     cw.add(ownerId, 'assistant', aiResponse);
 
+    // Incremental Hebbian update after each turn: strengthen edges between co-activated nodes
+    if (activatedNodes.length >= 2) {
+      const lr = 0.03;
+      for (let i = 0; i < activatedNodes.length; i++) {
+        for (let j = i + 1; j < activatedNodes.length; j++) {
+          const a = activatedNodes[i], b = activatedNodes[j];
+          const edgesA = this.graph.getOutEdges(a.id);
+          const edgeAB = edgesA.find(e => e.target === b.id);
+          if (edgeAB) {
+            const newWeight = edgeAB.weight + lr * (1 - edgeAB.weight);
+            edgeAB.weight = clamp(newWeight, 0.01, 1.0);
+            edgeAB.weightHistory.push(edgeAB.weight);
+          }
+        }
+      }
+    }
+
+    console.log(`[激活] clueVecs=${clueVecs.length} activated=${activatedNodes.length} ids=${activatedNodes.map(n => n.id + '(' + n.narrative.slice(0,15) + ')').join(',')}`);
     // Only create memory node when the interaction has sufficient novelty
     const shouldRemember = await this.llm.shouldCreateMemory(userInput, aiResponse, activatedNodes);
     if (shouldRemember) {
       const newNode = await this.llm.createEpisodicNode(userInput, aiResponse, activatedNodes);
       if (newNode) {
-        const existing = this.graph.getAllNodes(ownerId).find(
-          n => cosineSimilarity(n.embedding, newNode.embedding) > 0.9
+        // De-duplication: check if a near-duplicate node already exists (similarity > 0.97)
+        // NOTE: 0.97 allows fine-grained episodic memories; use string-based exact match if still too aggressive
+        const existing = this.graph.getAllNodes().find(
+          n => n.ownerId === ownerId && cosineSimilarity(n.embedding, newNode.embedding) > 0.97
         );
         if (!existing) {
           newNode.ownerId = ownerId;
@@ -101,6 +131,46 @@ export class MemoryEngine {
               ownerId: ownerId,
             });
           }
+          // Bootstrap / bridge edges: connect new node to all existing nodes
+          // Use embedding similarity as initial weight — semantically similar nodes start connected
+          const allExisting = this.graph.getAllNodes().filter(n => n.id !== newNode.id);
+          if (allExisting.length > 0) {
+            for (const existing of allExisting) {
+              const sim = cosineSimilarity(newNode.embedding, existing.embedding);
+              // Map similarity [0.5, 1.0] to weight [0.4, 0.8]; very different nodes get minimum 0.3
+              const bridgeWeight = sim > 0.5 ? 0.3 + sim * 0.5 : 0.3;
+              this.graph.addEdge({
+                id: uuid(),
+                source: newNode.id,
+                target: existing.id,
+                relation: '关联',
+                weight: bridgeWeight,
+                weightHistory: [bridgeWeight],
+                causalBeta: null,
+                embedding: randomEmbedding(),
+                noiseScale: 0.2,
+                dormancy: false,
+                createdTime: new Date(),
+                lastActivated: new Date(),
+                ownerId: ownerId,
+              });
+              this.graph.addEdge({
+                id: uuid(),
+                source: existing.id,
+                target: newNode.id,
+                relation: '关联',
+                weight: bridgeWeight,
+                weightHistory: [bridgeWeight],
+                causalBeta: null,
+                embedding: randomEmbedding(),
+                noiseScale: 0.2,
+                dormancy: false,
+                createdTime: new Date(),
+                lastActivated: new Date(),
+                ownerId: ownerId,
+              });
+            }
+          }
           console.log(`[新记忆] 创建节点 ${newNode.id}: ${newNode.narrative}`);
         }
       }
@@ -121,38 +191,45 @@ export class MemoryEngine {
       return;
     }
 
-    const narratives = recentNodes.map(n => n.narrative);
-    const insightNarrative = await this.llm.generateDreamInsight(narratives);
-    const insightNode: EpNodeData = {
-      id: uuid(),
-      type: 'insight',
-      narrative: insightNarrative,
-      timestamp: new Date(),
-      emotionalTone: 'neutral',
-      selfRelevance: 0.9,
-      stability: 'core',
-      sensory: [],
-      embedding: randomEmbedding(),
-      groundingTags: [],
-      activation: 0,
-    };
-    this.graph.addNode(insightNode);
-    for (const node of recentNodes.slice(0, 3)) {
-      this.graph.addEdge({
+      const narratives = recentNodes.map(n => n.narrative);
+      const insightNarrative = await this.llm.generateDreamInsight(narratives);
+      const [insightEmbedding] = await getEmbeddings([insightNarrative]);
+      const insightNode: EpNodeData = {
         id: uuid(),
-        source: insightNode.id,
-        target: node.id,
-        relation: '是...的体现',
-        weight: 0.7,
-        weightHistory: [0.7],
-        causalBeta: null,
-        embedding: randomEmbedding(),
-        noiseScale: 0.2,
-        dormancy: false,
-        createdTime: new Date(),
-        lastActivated: new Date(),
-      });
-    }
+        type: 'insight',
+        narrative: insightNarrative,
+        timestamp: new Date(),
+        emotionalTone: 'neutral',
+        selfRelevance: 0.9,
+        stability: 'core',
+        sensory: [],
+        embedding: insightEmbedding,
+        groundingTags: [],
+        activation: 0,
+      };
+      this.graph.addNode(insightNode);
+      for (const node of recentNodes.slice(0, 3)) {
+        // Bidirectional edges so spreading activation can reach insight from episodic AND vice versa
+        for (const [src, tgt, rel] of [
+          [insightNode, node, '是...的体现'],
+          [node, insightNode, '启发了'],
+        ] as [EpNodeData, EpNodeData, string][]) {
+          this.graph.addEdge({
+            id: uuid(),
+            source: src.id,
+            target: tgt.id,
+            relation: rel,
+            weight: 0.7,
+            weightHistory: [0.7],
+            causalBeta: null,
+            embedding: insightEmbedding,
+            noiseScale: 0.2,
+            dormancy: false,
+            createdTime: new Date(),
+            lastActivated: new Date(),
+          });
+        }
+      }
     console.log(`[梦境] 生成洞察节点 ${insightNode.id}: ${insightNarrative}`);
 
     for (const edge of this.graph.getAllEdges()) {
@@ -274,6 +351,7 @@ export class MemoryEngine {
         const insightNarrative = await this.llm.generateDreamInsight(
           buckets.flatMap(([, nodes]) => nodes.map(n => n.narrative))
         );
+        const [insightEmbedding] = await getEmbeddings([insightNarrative]);
         const insightNode: EpNodeData = {
           id: uuid(),
           type: 'insight',
@@ -283,7 +361,7 @@ export class MemoryEngine {
           selfRelevance: 1.0,
           stability: 'core',
           sensory: [],
-          embedding: randomEmbedding(),
+          embedding: insightEmbedding,
           groundingTags: ['大梦', '跨时段'],
           activation: 0,
         };
@@ -294,7 +372,6 @@ export class MemoryEngine {
       }
     }
     // Also run basic forgetting
-    const { applyForgetting } = await import('../cognitive/forgetting');
     applyForgetting(this.graph);
     this.autoSave();
     console.log("--- 大梦结束 ---\n");
