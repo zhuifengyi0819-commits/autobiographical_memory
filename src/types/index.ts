@@ -42,6 +42,7 @@ export interface AssoEdgeData {
   embedding: number[];
   noiseScale: number;
   dormancy: boolean;
+  isLTMBridge?: boolean;  // true = WM→LTM bridge edge; LTM side is sink (doesn't diffuse activation)
   createdTime: Date;
   lastActivated: Date;
   ownerId?: string;   // user namespace for multi-user support
