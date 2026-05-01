@@ -21,6 +21,7 @@ export class MemoryEngine {
   private storage: IStorage | null = null;
   metaRuleEngine?: MetaRuleEngine;
   conversationWindows: Map<string, ConversationWindow> = new Map();
+  private turnCount = 0;
 
   constructor(graph: MemoryGraph, llm: ILlmAdapter, storage?: IStorage) {
     this.graph = graph;
@@ -52,11 +53,12 @@ export class MemoryEngine {
   }
 
   async processTurn(userInput: string, ownerId: string = 'default'): Promise<string> {
+    this.turnCount++;
     const clues = await this.llm.extractClues(userInput);
     const clueVecs = clues.map(c => c.vec);
 
     const { activatedNodes, logs } = spreadingActivation(
-      this.graph.getAllNodes(),
+      this.graph.getWorkingMemoryNodes(),
       clueVecs,
       (id) => this.graph.getOutEdges(id),
       this.metaConfig,
@@ -182,6 +184,11 @@ export class MemoryEngine {
       }
     }
 
+    // Tier maintenance every 50 turns
+    if (this.turnCount % 50 === 0) {
+      this.tierMaintenance();
+    }
+
     this.autoSave();
     return aiResponse;
   }
@@ -295,6 +302,7 @@ export class MemoryEngine {
       }
     }
 
+    this.tierMaintenance();
     this.autoSave();
     console.log("--- 梦境结束 ---\n");
   }
@@ -444,5 +452,93 @@ export class MemoryEngine {
     source.narrative = `[已合并到 ${targetId}] ${source.narrative}`;
     this.autoSave();
     console.log(`[合并] 节点 ${sourceId} 已合并到 ${targetId}。`);
+  }
+
+  // ─── Working Memory / Long-Term Memory tiering ─────────────────────────────
+
+  private computeVitality(node: EpNodeData): number {
+    const frequency = (node.activationCount ?? 0) + 1;
+    const freqExp = 0.5;
+    const halfLifeDays = node.stability === 'fleeting' ? 7 : node.stability === 'episodic' ? 60 : 999999;
+    const ageMs = Date.now() - node.timestamp.getTime();
+    const ageDays = ageMs / (1000 * 60 * 60 * 24);
+    return Math.pow(frequency, freqExp) * Math.exp(-ageDays / halfLifeDays);
+  }
+
+  /**
+   * tierMaintenance — called every 50 processTurn calls and after each dream cycle.
+   * 1. Demote WM → LTM: low vitality OR WM over capacity
+   * 2. Promote LTM → WM: recently activated (activationCount >= 3)
+   * LTM Bridge Edges (WM → LTM, isLTMBridge=true) are created on demotion.
+   */
+  private tierMaintenance(): void {
+    const WM_MAX = 100;
+
+    // 1. Demote: WM → LTM
+    const wmNodes = this.graph.getWorkingMemoryNodes();
+    // Sort by vitality ascending (lowest first), excluding core nodes
+    const wmSortable = wmNodes
+      .filter(n => n.stability !== 'core')
+      .map(n => ({ node: n, vitality: this.computeVitality(n) }))
+      .sort((a, b) => a.vitality - b.vitality);
+
+    for (const { node } of wmSortable) {
+      // Compute days since last activation from activationLog
+      let lastActTime = node.timestamp.getTime();
+      for (let i = this.activationLog.length - 1; i >= 0; i--) {
+        if (this.activationLog[i].activatedNodeIds.includes(node.id)) {
+          lastActTime = this.activationLog[i].timestamp.getTime();
+          break;
+        }
+      }
+      const daysSinceActivated = (Date.now() - lastActTime) / (1000 * 60 * 60 * 24);
+      const vitality = this.computeVitality(node);
+
+      const overCapacity = this.graph.getWorkingMemorySize() > WM_MAX;
+      const lowVitality = vitality < 0.1 && daysSinceActivated > 30;
+
+      if (overCapacity || lowVitality) {
+        this.graph.demoteToLTM(node.id);
+        // Create LTM Bridge Edges: WM neighbors → this LTM node
+        const wmNeighbors = this.graph.getOutEdges(node.id)
+          .map(e => this.graph.getNode(e.target))
+          .filter((n): n is EpNodeData => n !== undefined && this.graph.isInWorkingMemory(n.id))
+          .slice(0, 5);
+        for (const neighbor of wmNeighbors) {
+          const sim = cosineSimilarity(node.embedding, neighbor.embedding);
+          this.graph.addEdge({
+            id: uuid(),
+            source: neighbor.id,       // WM → LTM (isLTMBridge = sink)
+            target: node.id,
+            relation: '跨域关联',
+            weight: sim > 0.5 ? sim * 0.5 : 0.3,
+            weightHistory: [sim > 0.5 ? sim * 0.5 : 0.3],
+            causalBeta: null,
+            embedding: randomEmbedding(),
+            noiseScale: 0.2,
+            dormancy: false,
+            isLTMBridge: true,
+            createdTime: new Date(),
+            lastActivated: new Date(),
+          });
+        }
+      }
+    }
+
+    // 2. Promote: LTM → WM (recent activation growth)
+    const ltmNodes = this.graph.getLTMNodes();
+    for (const node of ltmNodes) {
+      if (node.stability === 'core' || node.stability === 'archived') continue;
+      if ((node.activationCount ?? 0) >= 3) {
+        this.graph.promoteToWM(node.id);
+        // Remove LTM Bridge Edges pointing to this node (it's now in WM)
+        const inEdges = this.graph.getInEdges(node.id);
+        for (const edge of inEdges) {
+          if (edge.isLTMBridge) {
+            this.graph.removeEdge(edge.id);
+          }
+        }
+      }
+    }
   }
 }
