@@ -5,6 +5,7 @@ export class MemoryGraph {
   edges: Map<string, AssoEdgeData>;
   outEdges: Map<string, AssoEdgeData[]>;
   inEdges: Map<string, AssoEdgeData[]>;
+  private workingMemorySet: Set<string> = new Set();
 
   constructor() {
     this.nodes = new Map();
@@ -17,6 +18,10 @@ export class MemoryGraph {
     this.nodes.set(node.id, node);
     if (!this.outEdges.has(node.id)) this.outEdges.set(node.id, []);
     if (!this.inEdges.has(node.id)) this.inEdges.set(node.id, []);
+    // Auto-add to WM if not archived
+    if (node.stability !== 'archived') {
+      this.workingMemorySet.add(node.id);
+    }
   }
 
   addEdge(edge: AssoEdgeData): void {
@@ -66,6 +71,36 @@ export class MemoryGraph {
     return edges;
   }
 
+  // ─── Working Memory / Long-Term Memory tiering ───────────────────────────
+
+  getWorkingMemoryNodes(): EpNodeData[] {
+    return Array.from(this.workingMemorySet)
+      .map(id => this.nodes.get(id))
+      .filter((n): n is EpNodeData => n !== undefined);
+  }
+
+  getLTMNodes(): EpNodeData[] {
+    return Array.from(this.nodes.values()).filter(
+      n => !this.workingMemorySet.has(n.id)
+    );
+  }
+
+  getWorkingMemorySize(): number {
+    return this.workingMemorySet.size;
+  }
+
+  promoteToWM(nodeId: string): void {
+    this.workingMemorySet.add(nodeId);
+  }
+
+  demoteToLTM(nodeId: string): void {
+    this.workingMemorySet.delete(nodeId);
+  }
+
+  isInWorkingMemory(nodeId: string): boolean {
+    return this.workingMemorySet.has(nodeId);
+  }
+
   toJSON(): object {
     return {
       nodes: Array.from(this.nodes.values()),
@@ -75,6 +110,7 @@ export class MemoryGraph {
 
   static fromJSON(data: { nodes: EpNodeData[]; edges: AssoEdgeData[] }): MemoryGraph {
     const g = new MemoryGraph();
+    // addNode auto-adds non-archived nodes to WM
     for (const n of data.nodes) g.addNode(n);
     for (const e of data.edges) g.addEdge(e);
     return g;
