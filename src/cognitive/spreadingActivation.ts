@@ -43,6 +43,11 @@ export function spreadingActivation(
     const edges = getOutEdges(nodeId);
     for (const edge of edges) {
       if (edge.dormancy) continue;
+      if (edge.isLTMBridge) {
+        // LTM Bridge: activate LTM target but stop diffusion there (LTM is a sink)
+        actMap.set(edge.target, (actMap.get(edge.target) ?? 0) + act * edge.weight);
+        continue;
+      }
       if (!nodeMap.has(edge.target)) continue;
       const newAct = act * edge.weight * (edge.causalBeta ? metaConfig.causalBoost : 1.0);
       actMap.set(edge.target, (actMap.get(edge.target) ?? 0) + newAct);
@@ -54,9 +59,11 @@ export function spreadingActivation(
     const edges = getOutEdges(nodeId);
     for (const edge of edges) {
       if (edge.dormancy) continue;
+      if (edge.isLTMBridge) continue; // sink — don't diffuse through LTM
       const nextEdges = getOutEdges(edge.target);
       for (const nextEdge of nextEdges) {
         if (nextEdge.dormancy) continue;
+        if (nextEdge.isLTMBridge) continue; // sink
         const newAct = act * edge.weight * nextEdge.weight * 0.5;
         actMap.set(nextEdge.target, (actMap.get(nextEdge.target) ?? 0) + newAct);
       }
