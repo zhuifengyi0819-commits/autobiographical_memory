@@ -131,45 +131,51 @@ export class MemoryEngine {
               ownerId: ownerId,
             });
           }
-          // Bootstrap / bridge edges: connect new node to all existing nodes
-          // Use embedding similarity as initial weight — semantically similar nodes start connected
-          const allExisting = this.graph.getAllNodes().filter(n => n.id !== newNode.id);
-          if (allExisting.length > 0) {
-            for (const existing of allExisting) {
-              const sim = cosineSimilarity(newNode.embedding, existing.embedding);
-              // Map similarity [0.5, 1.0] to weight [0.4, 0.8]; very different nodes get minimum 0.3
-              const bridgeWeight = sim > 0.5 ? 0.3 + sim * 0.5 : 0.3;
-              this.graph.addEdge({
-                id: uuid(),
-                source: newNode.id,
-                target: existing.id,
-                relation: '关联',
-                weight: bridgeWeight,
-                weightHistory: [bridgeWeight],
-                causalBeta: null,
-                embedding: randomEmbedding(),
-                noiseScale: 0.2,
-                dormancy: false,
-                createdTime: new Date(),
-                lastActivated: new Date(),
-                ownerId: ownerId,
-              });
-              this.graph.addEdge({
-                id: uuid(),
-                source: existing.id,
-                target: newNode.id,
-                relation: '关联',
-                weight: bridgeWeight,
-                weightHistory: [bridgeWeight],
-                causalBeta: null,
-                embedding: randomEmbedding(),
-                noiseScale: 0.2,
-                dormancy: false,
-                createdTime: new Date(),
-                lastActivated: new Date(),
-                ownerId: ownerId,
-              });
-            }
+          // Bridge edges: connect new node to top-K(20) most similar WM nodes only
+          // (avoids O(n²) edges — LTM nodes don't need dense connectivity)
+          const wmNodes = this.graph.getWorkingMemoryNodes()
+            .filter(n => n.id !== newNode.id);
+
+          const KNearest = 20;
+          const similarities = wmNodes
+            .map(n => ({ node: n, sim: cosineSimilarity(newNode.embedding, n.embedding) as number }))
+            .sort((a, b) => b.sim - a.sim)
+            .slice(0, KNearest);
+
+          for (const entry of similarities) {
+            const sim = entry.sim;
+            const existing = entry.node;
+            const bridgeWeight = sim > 0.5 ? 0.3 + sim * 0.5 : 0.3;
+            this.graph.addEdge({
+              id: uuid(),
+              source: newNode.id,
+              target: existing.id,
+              relation: '关联',
+              weight: bridgeWeight,
+              weightHistory: [bridgeWeight],
+              causalBeta: null,
+              embedding: randomEmbedding(),
+              noiseScale: 0.2,
+              dormancy: false,
+              createdTime: new Date(),
+              lastActivated: new Date(),
+              ownerId: ownerId,
+            });
+            this.graph.addEdge({
+              id: uuid(),
+              source: existing.id,
+              target: newNode.id,
+              relation: '关联',
+              weight: bridgeWeight,
+              weightHistory: [bridgeWeight],
+              causalBeta: null,
+              embedding: randomEmbedding(),
+              noiseScale: 0.2,
+              dormancy: false,
+              createdTime: new Date(),
+              lastActivated: new Date(),
+              ownerId: ownerId,
+            });
           }
           console.log(`[新记忆] 创建节点 ${newNode.id}: ${newNode.narrative}`);
         }
